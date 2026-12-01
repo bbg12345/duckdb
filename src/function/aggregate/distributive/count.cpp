@@ -5,6 +5,7 @@
 #include "duckdb/function/aggregate/distributive_functions.hpp"
 #include "duckdb/function/aggregate/distributive_function_utils.hpp"
 #include "duckdb/planner/expression/bound_aggregate_expression.hpp"
+#include <bitset>
 
 namespace duckdb {
 
@@ -196,6 +197,30 @@ struct CountFunction : public BaseCountFunction {
 	static void CountClusterUpdate(Vector inputs[], AggregateInputData &, idx_t input_count,
 	                               const ClusteredAggr &clustered, idx_t count) {
 		D_ASSERT(input_count == 1);
+		if (!clustered.state && inputs[0].GetVectorType() == VectorType::FLAT_VECTOR) {
+			auto runs = clustered.runs();
+			if (runs.size() == 1 && !runs[0].sel && runs[0].count == count) {
+				auto &state = *reinterpret_cast<STATE *>(runs[0].state);
+				auto &validity = FlatVector::Validity(inputs[0]);
+				if (validity.CannotHaveNull()) {
+					state += UnsafeNumericCast<STATE>(count);
+					return;
+				}
+				const auto *entries = validity.GetData();
+				const auto full_entries = count / ValidityMask::BITS_PER_VALUE;
+				idx_t valid_count = 0;
+				for (idx_t i = 0; i < full_entries; i++) {
+					valid_count += std::bitset<ValidityMask::BITS_PER_VALUE>(entries[i]).count();
+				}
+				const auto tail_count = count % ValidityMask::BITS_PER_VALUE;
+				if (tail_count) {
+					auto tail = entries[full_entries] & ValidityMask::EntryWithValidBits(tail_count);
+					valid_count += std::bitset<ValidityMask::BITS_PER_VALUE>(tail).count();
+				}
+				state += UnsafeNumericCast<STATE>(valid_count);
+				return;
+			}
+		}
 		if (inputs[0].GetVectorType() == VectorType::CONSTANT_VECTOR) {
 			if (ConstantVector::IsNull(inputs[0])) {
 				return;

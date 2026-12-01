@@ -1,0 +1,47 @@
+# name: test/sql/aggregate/count_flat_validity_boundaries.test
+# description: COUNT on flat validity masks at word and vector boundaries
+# group: [aggregate]
+
+query IIIIII
+SELECT
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(63) t(i)),
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(64) t(i)),
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(65) t(i)),
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(2047) t(i)),
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(2048) t(i)),
+    (SELECT count(CASE WHEN i % 3 = 0 THEN NULL ELSE i END) FROM range(2049) t(i));
+----
+42	42	43	1364	1365	1366
+
+query III
+SELECT count(CASE WHEN i < 2048 THEN NULL ELSE i END),
+       count(CASE WHEN i = 2048 THEN NULL ELSE i END),
+       count(CASE WHEN i = 0 THEN i ELSE NULL END)
+FROM range(2049) t(i);
+----
+1	2048	1
+
+statement ok
+CREATE TABLE count_inputs AS
+SELECT i,
+       CASE WHEN i % 3 = 0 THEN NULL ELSE i::VARCHAR END AS str,
+       CASE WHEN i % 5 = 0 THEN NULL ELSE [i::INTEGER, NULL] END AS lst
+FROM range(2049) t(i);
+
+query IIII
+SELECT count(str), count(lst),
+       count(str) FILTER (WHERE i % 2 = 1),
+       count(lst) FILTER (WHERE i % 2 = 1)
+FROM count_inputs;
+----
+1366	1639	683	819
+
+query III
+SELECT i % 3 AS grp, count(str), count(lst)
+FROM count_inputs
+GROUP BY grp
+ORDER BY grp;
+----
+0	0	546
+1	683	547
+2	683	546
